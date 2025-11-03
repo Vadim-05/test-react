@@ -1,27 +1,27 @@
-const API_KEY = "TWovZGyQbZzbrFzYwnUWYcivbqJtP9N7";
-const BASE_URL = "https://api.giphy.com/v1/gifs";
+import { GIPHY_BASE_URL, GIPHY_DEFAULT_LIMIT } from "~/constants/giphy.constants";
+import type { Gif } from "~/types/giphy.types";
+const GIPHY_API_KEY = import.meta.env.VITE_GIPHY_API_KEY;
 
-export async function searchGifs(query: string, limit = 10) {
-    if (!query.trim()) return [];
-    const res = await fetch(
-        `${BASE_URL}/search?api_key=${API_KEY}&q=${encodeURIComponent(query)}&limit=${limit}&rating=g&lang=en`
-    );
-    if (!res.ok) throw new Error("Request error for Giphy API");
+
+async function fetchGiphy<T = Gif | Gif[]>(endpoint: string, signal?: AbortSignal): Promise<T> {
+    const res = await fetch(`${GIPHY_BASE_URL}${endpoint}&api_key=${GIPHY_API_KEY}`, { signal });
+    if (!res.ok) throw new Error("Failed to fetch Giphy API");
     const data = await res.json();
-    return data.data || [];
+    return data.data as T;
 }
 
-export async function getTrendingGifs(limit = 10) {
-    const res = await fetch(`${BASE_URL}/trending?api_key=${API_KEY}&limit=${limit}&rating=g`);
-    if (!res.ok) throw new Error("Failed to load trending GIFs");
-    const data = await res.json();
-    return data.data || [];
+export function searchGifs(query: string, limit = GIPHY_DEFAULT_LIMIT, signal?: AbortSignal) {
+    if (!query.trim()) return Promise.resolve([] as Gif[]);
+    const endpoint = `/search?q=${encodeURIComponent(query)}&limit=${limit}`;
+    return fetchGiphy<Gif[]>(endpoint, signal);
 }
 
+export function getTrendingGifs(limit = GIPHY_DEFAULT_LIMIT, signal?: AbortSignal) {
+    const endpoint = `/trending?limit=${limit}`;
+    return fetchGiphy<Gif[]>(endpoint, signal);
+}
 
-export async function getGifById(id: string) {
-    const res = await fetch(`${BASE_URL}/${id}?api_key=${API_KEY}`);
-    if (!res.ok) throw new Error("Failed to load GIF");
-    const data = await res.json();
-    return data.data;
+export function getGifById(id: string, signal?: AbortSignal) {
+    const endpoint = `/${id}?`;
+    return fetchGiphy<Gif>(endpoint, signal);
 }

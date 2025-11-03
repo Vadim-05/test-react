@@ -1,94 +1,110 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { searchGifs, getTrendingGifs, getGifById } from "~/api/giphy";
-
-type Gif = any;
+import type { Gif } from "~/types/giphy.types";
 
 export function useGiphySearch() {
-    const [query, setQuery] = useState<string>("");
+    const [query, setQuery] = useState("");
     const [gifs, setGifs] = useState<Gif[]>([]);
     const [selectedGif, setSelectedGif] = useState<Gif | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
-    const [loadingSearch, setLoadingSearch] = useState<boolean>(false);
-    const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
-
-    const [errorSearch, setErrorSearch] = useState<string | null>(null);
-    const [errorDetail, setErrorDetail] = useState<string | null>(null);
-
-    const cache = useRef<Map<string, Gif[]>>(new Map());
-    const mounted = useRef<boolean>(true);
+    const cache = useRef(new Map<string, Gif[]>());
+    const searchAbort = useRef<AbortController | null>(null);
+    const mounted = useRef(true);
+    const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
         mounted.current = true;
         return () => {
             mounted.current = false;
+            searchAbort.current?.abort();
         };
     }, []);
 
-
-    useEffect(() => {
-        const fetchTrending = async () => {
-            try {
-                setLoadingSearch(true);
-                const trending = await getTrendingGifs();
-                if (mounted.current) setGifs(trending);
-            } catch {
-                if (mounted.current) setErrorSearch("Failed to load trending GIFs ");
-            } finally {
-                if (mounted.current) setLoadingSearch(false);
+    const fetcher = useCallback(
+        async <T>(
+            fn: (signal?: AbortSignal) => Promise<T>,
+            onSuccess: (data: T) => void,
+            msg: string,
+            useAbort = false
+        ) => {
+            const controller = useAbort ? new AbortController() : undefined;
+            if (useAbort) {
+                searchAbort.current?.abort();
+                searchAbort.current = controller!;
             }
-        };
-        fetchTrending();
-    }, []);
 
-    const fetchGifs = useCallback(async (searchQuery: string): Promise<void> => {
-        const trimmedQuery = searchQuery.trim();
-        if (!trimmedQuery) return;
+            setLoading(true);
+            setError(null);
 
-        if (cache.current.has(trimmedQuery)) {
-            setGifs(cache.current.get(trimmedQuery)!);
-            return;
-        }
+            try {
+                const data = await fn(controller?.signal);
+                if (mounted.current) onSuccess(data);
+            } catch (e) {
+                const err = e instanceof Error ? e : new Error(String(e));
+                if (err.name === "AbortError") return;
+                if (!mounted.current) return;
+                setError(err.message || msg);
+            } finally {
+                if (mounted.current) setLoading(false);
+            }
+        },
+        []
+    );
 
-        try {
-            setLoadingSearch(true);
-            setErrorSearch(null);
-            const results = await searchGifs(trimmedQuery);
-            cache.current.set(trimmedQuery, results);
-            if (mounted.current) setGifs(results);
-        } catch {
-            if (mounted.current) setErrorSearch("Couldn't find GIF ");
-        } finally {
-            if (mounted.current) setLoadingSearch(false);
-        }
-    }, []);
+    const loadGifs = useCallback(
+        (q?: string) => {
+            const key = q?.trim().toLowerCase() || "trending";
+            if (cache.current.has(key)) {
+                setGifs(cache.current.get(key)!);
+                return;
+            }
 
-    const fetchGifById = useCallback(async (id: string): Promise<void> => {
-        setSelectedGif(null);
-        try {
-            setLoadingDetail(true);
-            setErrorDetail(null);
-            const gif = await getGifById(id);
-            if (mounted.current) setSelectedGif(gif);
-        } catch {
-            if (mounted.current) setErrorDetail("Could not get GIF details ");
-        } finally {
-            if (mounted.current) setLoadingDetail(false);
-        }
-    }, []);
+            const isSearch = Boolean(q?.trim());
+            fetcher(
+                (signal) =>
+                    isSearch
+                        ? searchGifs(key, undefined, signal)
+                        : getTrendingGifs(undefined, signal),
+                (data) => {
+                    cache.current.set(key, data);
+                    setGifs(data);
+                },
+                isSearch ? "Couldn't find GIFs" : "Couldn't load trending GIFs",
+                isSearch
+            );
+        },
+        [fetcher]
+    );
+
+    const debouncedSearch = useCallback(
+        (q: string) => {
+            if (debounceTimer.current) clearTimeout(debounceTimer.current);
+            debounceTimer.current = setTimeout(() => loadGifs(q), 300);
+        },
+        [loadGifs]
+    );
+
+    const fetchGifById = useCallback(
+        (id: string) =>
+            fetcher((signal) => getGifById(id, signal), setSelectedGif, "Could not get GIF details"),
+        [fetcher]
+    );
+
+    useEffect(() => loadGifs(), [loadGifs]);
 
     return {
         query,
-        setQuery,
+        setQuery: (q: string) => {
+            setQuery(q);
+            debouncedSearch(q);
+        },
         gifs,
         selectedGif,
-        loading: loadingSearch,
-        error: errorSearch,
-        loadingSearch,
-        loadingDetail,
-        errorSearch,
-        errorDetail,
-        fetchGifs,
+        loading,
+        error,
+        fetchGifs: loadGifs,
         fetchGifById,
     };
-
 }
